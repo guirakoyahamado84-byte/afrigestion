@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}</style>
+</head>
+<body>
+<title>AfriGestion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{--bg:#f4f7f5;--card:#fff;--fg:#14211c;--mu:#4f5d57;--g:#0b6b4f;--o:#9a4a00;--on:#fff;--line:#d3ddd8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1613;--card:#19231f;--fg:#eaf2ee;--mu:#a9bab2;--g:#5fd0a8;--o:#f2a65a;--on:#0f1613;--line:#2f3d37;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1613;--card:#19231f;--fg:#eaf2ee;--mu:#a9bab2;--g:#5fd0a8;--o:#f2a65a;--on:#0f1613;--line:#2f3d37;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 96px}
+main{max-width:480px;margin:auto;display:flex;flex-direction:column;gap:12px}
+h1{font-size:26px;margin:0}h2{font-size:18px;margin:8px 0 0}
+.brand{color:var(--g);font-weight:700;font-size:18px}
+.card{background:var(--card);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.row>span{min-width:0;overflow-wrap:anywhere}
+.big{font-size:36px;font-weight:700}.mu{color:var(--mu);font-size:14px}.o{color:var(--o);font-weight:700}
+button,.btn{font:600 16px system-ui,sans-serif;min-height:48px;padding:8px 14px;border-radius:12px;border:2px solid var(--g);background:var(--card);color:var(--g);cursor:pointer;text-decoration:none;display:flex;align-items:center;justify-content:center;text-align:center}
+.p{background:var(--g);color:var(--on)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+input,textarea{width:100%;min-height:48px;padding:10px;border-radius:10px;border:1px solid var(--mu);background:var(--card);color:var(--fg);font-size:16px}
+label{display:flex;flex-direction:column;gap:4px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{border:0;padding:4px}nav button[aria-current="page"]{background:var(--g);color:var(--on)}
+#msg{color:var(--o);font-weight:700;min-height:1em}
+</style>
+<main><div class="brand">AfriGestion</div><div id="msg" role="status"></div><div id="view"></div></main>
+<nav id="nav"></nav>
+<script>
+const KEY='afrigestion-v1';
+const empty=()=>({products:[],sales:[],payments:[],phones:{}});
+let db=empty(), tab='home', cart={}, editing=null, canSave=true;
+try{const s=localStorage.getItem(KEY); if(s) db={...empty(),...JSON.parse(s)};}catch(e){canSave=false}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const F=n=>Math.round(n).toLocaleString('fr-FR')+' F';
+const num=v=>{const n=Number(String(v).replace(/\s/g,'').replace(',','.'));return Number.isFinite(n)&&n>=0?n:NaN};
+const key=n=>n.trim().toLowerCase();
+function say(t){$('msg').textContent=t}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){canSave=false}}
+const today=d=>new Date(d).toDateString()===new Date().toDateString();
+const total=s=>s.items.reduce((a,i)=>a+i.q*i.sell,0);
+const profit=s=>s.items.reduce((a,i)=>a+i.q*(i.sell-i.buy),0);
+function debts(){
+  const m=new Map();
+  const get=n=>{const k=key(n);if(!m.has(k))m.set(k,{k,name:n,due:0});return m.get(k)};
+  db.sales.forEach(s=>{if(s.client)get(s.client).due+=total(s)});
+  db.payments.forEach(p=>get(p.client).due-=p.amount);
+  return [...m.values()].filter(d=>d.due>0).sort((a,b)=>b.due-a.due);
+}
+const views={
+home(){
+  const t=db.sales.filter(s=>today(s.date));
+  const cash=t.filter(s=>!s.client).reduce((a,s)=>a+total(s),0)+db.payments.filter(p=>today(p.date)).reduce((a,p)=>a+p.amount,0);
+  const owed=debts().reduce((a,d)=>a+d.due,0);
+  return `<h1>Aujourd'hui</h1>
+  ${canSave?'':'<div class="card o">Ce navigateur ne permet pas d\'enregistrer. Les données seront perdues à la fermeture.</div>'}
+  <div class="card"><span>Argent encaissé</span><span class="big">${F(cash)}</span><span>Bénéfice sur les ventes (crédit inclus) : <b>${F(t.reduce((a,s)=>a+profit(s),0))}</b></span></div>
+  <div class="card row"><span>On me doit</span><span class="o">${F(owed)}</span></div>
+  ${db.products.length?'<button class="p" data-a="go" data-v="sell">+ Nouvelle vente</button>':'<button class="p" data-a="go" data-v="products">Ajouter mon premier produit</button>'}
+  <h2>Ventes du jour</h2>
+  ${t.length?t.slice().reverse().map(s=>`<div class="card"><div class="row"><span>${s.items.map(i=>esc(i.name)+' × '+i.q).join(', ')}</span><b>${F(total(s))}</b></div><div class="row"><span class="mu">${s.client?'À crédit : '+esc(s.client):'Payé'}</span><button data-a="delSale" data-v="${s.id}">Annuler</button></div></div>`).join(''):'<div class="mu">Aucune vente pour le moment.</div>'}
+  <h2>Sauvegarde</h2>
+  <div class="mu">Les données restent sur ce téléphone. Copiez la sauvegarde et gardez-la, par exemple dans un message à vous-même.</div>
+  <button data-a="export">Copier ma sauvegarde</button>
+  <textarea id="backup" aria-label="Sauvegarde" placeholder="Collez ici une sauvegarde pour la restaurer"></textarea>
+  <button data-a="import">Restaurer</button>`;
+},
+sell(){
+  if(!db.products.length) return '<h1>Nouvelle vente</h1><p>Ajoutez d\'abord un produit.</p><button class="p" data-a="go" data-v="products">Ajouter un produit</button>';
+  const lines=db.products.filter(p=>cart[p.id]);
+  const sum=lines.reduce((a,p)=>a+cart[p.id]*p.sell,0);
+  return `<h1>Nouvelle vente</h1><div class="mu">Touchez un produit pour l'ajouter</div>
+  <div class="grid">${db.products.map(p=>`<button data-a="add" data-v="${p.id}">${esc(p.name)}<br>${F(p.sell)}</button>`).join('')}</div>
+  <div class="card">${lines.map(p=>`<div class="row"><span>${esc(p.name)} × ${cart[p.id]}</span><span>${F(cart[p.id]*p.sell)}</span><button data-a="less" data-v="${p.id}" aria-label="Retirer un ${esc(p.name)}">−</button></div>`).join('')}<div class="row big"><span>Total</span><span>${F(sum)}</span></div></div>
+  <button class="p" data-a="pay">Payé</button>
+  <label>Nom du client (pour un crédit)<input id="client" list="clients" autocomplete="off"></label>
+  <datalist id="clients">${debts().map(d=>`<option value="${esc(d.name)}">`).join('')}</datalist>
+  <button data-a="credit">Vendre à crédit</button>`;
+},
+debts(){
+  const d=debts();
+  return `<h1>Dettes clients</h1><div>Total à recevoir : <span class="o">${F(d.reduce((a,x)=>a+x.due,0))}</span></div>
+  ${d.length?d.map((x,n)=>{
+    const msg=encodeURIComponent(`Bonjour ${x.name}, petit rappel : il reste ${F(x.due)} à régler. Merci !`);
+    const ph=(db.phones[x.k]||'').replace(/\D/g,'');
+    return `<div class="card"><div class="row"><span><b>${esc(x.name)}</b></span><span class="o">${F(x.due)}</span></div>
+    <label>Numéro WhatsApp avec indicatif<input id="ph${n}" data-phone="${esc(x.k)}" inputmode="tel" placeholder="226 …" value="${esc(db.phones[x.k]||'')}"></label>
+    <a class="btn" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${msg}">Rappeler sur WhatsApp</a>
+    <label>Montant remboursé<input id="am${n}" inputmode="numeric"></label>
+    <button class="p" data-a="repay" data-v="${n}">Enregistrer le remboursement</button></div>`}).join(''):'<p class="mu">Personne ne vous doit d\'argent.</p>'}`;
+},
+products(){
+  const p=db.products.find(x=>x.id===editing);
+  return `<h1>${p?'Modifier le produit':'Ajouter un produit'}</h1>
+  <label>Nom du produit<input id="name" value="${p?esc(p.name):''}"></label>
+  <label>Prix d'achat (F)<input id="buy" inputmode="numeric" value="${p?p.buy:''}"></label>
+  <label>Prix de vente (F)<input id="sellp" inputmode="numeric" value="${p?p.sell:''}"></label>
+  <button class="p" data-a="saveProduct">Enregistrer</button>
+  <h2>Mes produits</h2>
+  ${db.products.map(x=>`<div class="card"><div class="row"><span><b>${esc(x.name)}</b></span><span>${F(x.sell)}</span></div><div class="row"><span class="mu">Bénéfice : ${F(x.sell-x.buy)}</span><button data-a="edit" data-v="${x.id}">Modifier</button><button data-a="delProduct" data-v="${x.id}">Supprimer</button></div></div>`).join('')||'<div class="mu">Aucun produit.</div>'}`;
+}};
+function render(){
+  $('view').innerHTML=`<main>${views[tab]()}</main>`;
+  $('nav').innerHTML=[['home','Accueil'],['sell','Vendre'],['debts','Dettes'],['products','Produits']].map(([v,l])=>`<button data-a="go" data-v="${v}" ${v===tab?'aria-current="page"':''}>${l}</button>`).join('');
+}
+let armed=null;
+function confirmTwice(b){const k=b.dataset.a+b.dataset.v;if(armed===k){armed=null;return true}armed=k;b.textContent='Confirmer ?';return false}
+function sell(client){
+  const items=db.products.filter(p=>cart[p.id]).map(p=>({name:p.name,buy:p.buy,sell:p.sell,q:cart[p.id]}));
+  if(!items.length) return say('Ajoutez au moins un produit.');
+  db.sales.push({id:Date.now(),date:new Date().toISOString(),items,client});
+  cart={};save();tab='home';render();say('Vente enregistrée.');
+}
+const actions={
+go(v){tab=v;editing=null;render();scrollTo(0,0)},
+add(v){cart[v]=(cart[v]||0)+1;keepClient()},
+less(v){if(--cart[v]<=0)delete cart[v];keepClient()},
+pay(){sell('')},
+credit(){const n=$('client').value.trim();if(!n)return say('Écrivez le nom du client.');const known=debts().find(d=>d.k===key(n));sell(known?known.name:n)},
+repay(v){const d=debts()[v],a=num($('am'+v).value);if(!(a>0)||a>d.due)return say('Entrez un montant entre 1 et '+F(d.due)+'.');db.payments.push({date:new Date().toISOString(),client:d.name,amount:a});save();render();say('Remboursement enregistré.')},
+saveProduct(){const name=$('name').value.trim(),b=num($('buy').value||NaN),s=num($('sellp').value||NaN);
+  if(!name||!$('buy').value||!$('sellp').value||isNaN(b)||isNaN(s))return say('Remplissez le nom et les deux prix en chiffres.');
+  const p=db.products.find(x=>x.id===editing);if(p)Object.assign(p,{name,buy:b,sell:s});else db.products.push({id:String(Date.now()),name,buy:b,sell:s});
+  editing=null;save();render();say('Produit enregistré.')},
+edit(v){editing=v;render();scrollTo(0,0)},
+delProduct(v,b){if(!confirmTwice(b))return;db.products=db.products.filter(p=>p.id!==v);delete cart[v];save();render()},
+delSale(v,b){if(!confirmTwice(b))return;db.sales=db.sales.filter(s=>String(s.id)!==v);save();render();say('Vente annulée.')},
+export(){const t=JSON.stringify(db),box=$('backup');const fb=()=>{box.value=t;box.select();say('Sélectionnez le texte et copiez-le.')};
+  navigator.clipboard?navigator.clipboard.writeText(t).then(()=>say('Sauvegarde copiée.'),fb):fb()},
+import(v,b){let d;try{d=JSON.parse($('backup').value);if(!Array.isArray(d.products)||!Array.isArray(d.sales)||!Array.isArray(d.payments))throw 0}catch(e){return say('Cette sauvegarde n\'est pas valide.')}
+  if(!confirmTwice(b))return;db={...empty(),...d};cart={};save();render();say('Sauvegarde restaurée.')}
+};
+function keepClient(){const c=$('client').value;render();$('client').value=c}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;say('');actions[b.dataset.a](b.dataset.v,b)});
+document.addEventListener('input',e=>{const k=e.target.dataset.phone;if(k===undefined)return;db.phones[k]=e.target.value;save();
+  const a=e.target.closest('.card').querySelector('a');a.href=a.href.replace(/wa\.me\/\d*/,'wa.me/'+e.target.value.replace(/\D/g,''))});
+render();
+</script>
+</body>
+</html>
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}</style>
+</head>
+<body>
+<title>AfriGestion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{--bg:#f4f7f5;--card:#fff;--fg:#14211c;--mu:#4f5d57;--g:#0b6b4f;--o:#9a4a00;--on:#fff;--line:#d3ddd8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1613;--card:#19231f;--fg:#eaf2ee;--mu:#a9bab2;--g:#5fd0a8;--o:#f2a65a;--on:#0f1613;--line:#2f3d37;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1613;--card:#19231f;--fg:#eaf2ee;--mu:#a9bab2;--g:#5fd0a8;--o:#f2a65a;--on:#0f1613;--line:#2f3d37;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 96px}
+main{max-width:480px;margin:auto;display:flex;flex-direction:column;gap:12px}
+h1{font-size:26px;margin:0}h2{font-size:18px;margin:8px 0 0}
+.brand{color:var(--g);font-weight:700;font-size:18px}
+.card{background:var(--card);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.row>span{min-width:0;overflow-wrap:anywhere}
+.big{font-size:36px;font-weight:700}.mu{color:var(--mu);font-size:14px}.o{color:var(--o);font-weight:700}
+button,.btn{font:600 16px system-ui,sans-serif;min-height:48px;padding:8px 14px;border-radius:12px;border:2px solid var(--g);background:var(--card);color:var(--g);cursor:pointer;text-decoration:none;display:flex;align-items:center;justify-content:center;text-align:center}
+.p{background:var(--g);color:var(--on)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+input,textarea{width:100%;min-height:48px;padding:10px;border-radius:10px;border:1px solid var(--mu);background:var(--card);color:var(--fg);font-size:16px}
+label{display:flex;flex-direction:column;gap:4px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{border:0;padding:4px}nav button[aria-current="page"]{background:var(--g);color:var(--on)}
+#msg{color:var(--o);font-weight:700;min-height:1em}
+</style>
+<main><div class="brand">AfriGestion</div><div id="msg" role="status"></div><div id="view"></div></main>
+<nav id="nav"></nav>
+<script>
+const KEY='afrigestion-v1';
+const empty=()=>({products:[],sales:[],payments:[],phones:{}});
+let db=empty(), tab='home', cart={}, editing=null, canSave=true;
+try{const s=localStorage.getItem(KEY); if(s) db={...empty(),...JSON.parse(s)};}catch(e){canSave=false}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const F=n=>Math.round(n).toLocaleString('fr-FR')+' F';
+const num=v=>{const n=Number(String(v).replace(/\s/g,'').replace(',','.'));return Number.isFinite(n)&&n>=0?n:NaN};
+const key=n=>n.trim().toLowerCase();
+function say(t){$('msg').textContent=t}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){canSave=false}}
+const today=d=>new Date(d).toDateString()===new Date().toDateString();
+const total=s=>s.items.reduce((a,i)=>a+i.q*i.sell,0);
+const profit=s=>s.items.reduce((a,i)=>a+i.q*(i.sell-i.buy),0);
+function debts(){
+  const m=new Map();
+  const get=n=>{const k=key(n);if(!m.has(k))m.set(k,{k,name:n,due:0});return m.get(k)};
+  db.sales.forEach(s=>{if(s.client)get(s.client).due+=total(s)});
+  db.payments.forEach(p=>get(p.client).due-=p.amount);
+  return [...m.values()].filter(d=>d.due>0).sort((a,b)=>b.due-a.due);
+}
+const views={
+home(){
+  const t=db.sales.filter(s=>today(s.date));
+  const cash=t.filter(s=>!s.client).reduce((a,s)=>a+total(s),0)+db.payments.filter(p=>today(p.date)).reduce((a,p)=>a+p.amount,0);
+  const owed=debts().reduce((a,d)=>a+d.due,0);
+  return `<h1>Aujourd'hui</h1>
+  ${canSave?'':'<div class="card o">Ce navigateur ne permet pas d\'enregistrer. Les données seront perdues à la fermeture.</div>'}
+  <div class="card"><span>Argent encaissé</span><span class="big">${F(cash)}</span><span>Bénéfice sur les ventes (crédit inclus) : <b>${F(t.reduce((a,s)=>a+profit(s),0))}</b></span></div>
+  <div class="card row"><span>On me doit</span><span class="o">${F(owed)}</span></div>
+  ${db.products.length?'<button class="p" data-a="go" data-v="sell">+ Nouvelle vente</button>':'<button class="p" data-a="go" data-v="products">Ajouter mon premier produit</button>'}
+  <h2>Ventes du jour</h2>
+  ${t.length?t.slice().reverse().map(s=>`<div class="card"><div class="row"><span>${s.items.map(i=>esc(i.name)+' × '+i.q).join(', ')}</span><b>${F(total(s))}</b></div><div class="row"><span class="mu">${s.client?'À crédit : '+esc(s.client):'Payé'}</span><button data-a="delSale" data-v="${s.id}">Annuler</button></div></div>`).join(''):'<div class="mu">Aucune vente pour le moment.</div>'}
+  <h2>Sauvegarde</h2>
+  <div class="mu">Les données restent sur ce téléphone. Copiez la sauvegarde et gardez-la, par exemple dans un message à vous-même.</div>
+  <button data-a="export">Copier ma sauvegarde</button>
+  <textarea id="backup" aria-label="Sauvegarde" placeholder="Collez ici une sauvegarde pour la restaurer"></textarea>
+  <button data-a="import">Restaurer</button>`;
+},
+sell(){
+  if(!db.products.length) return '<h1>Nouvelle vente</h1><p>Ajoutez d\'abord un produit.</p><button class="p" data-a="go" data-v="products">Ajouter un produit</button>';
+  const lines=db.products.filter(p=>cart[p.id]);
+  const sum=lines.reduce((a,p)=>a+cart[p.id]*p.sell,0);
+  return `<h1>Nouvelle vente</h1><div class="mu">Touchez un produit pour l'ajouter</div>
+  <div class="grid">${db.products.map(p=>`<button data-a="add" data-v="${p.id}">${esc(p.name)}<br>${F(p.sell)}</button>`).join('')}</div>
+  <div class="card">${lines.map(p=>`<div class="row"><span>${esc(p.name)} × ${cart[p.id]}</span><span>${F(cart[p.id]*p.sell)}</span><button data-a="less" data-v="${p.id}" aria-label="Retirer un ${esc(p.name)}">−</button></div>`).join('')}<div class="row big"><span>Total</span><span>${F(sum)}</span></div></div>
+  <button class="p" data-a="pay">Payé</button>
+  <label>Nom du client (pour un crédit)<input id="client" list="clients" autocomplete="off"></label>
+  <datalist id="clients">${debts().map(d=>`<option value="${esc(d.name)}">`).join('')}</datalist>
+  <button data-a="credit">Vendre à crédit</button>`;
+},
+debts(){
+  const d=debts();
+  return `<h1>Dettes clients</h1><div>Total à recevoir : <span class="o">${F(d.reduce((a,x)=>a+x.due,0))}</span></div>
+  ${d.length?d.map((x,n)=>{
+    const msg=encodeURIComponent(`Bonjour ${x.name}, petit rappel : il reste ${F(x.due)} à régler. Merci !`);
+    const ph=(db.phones[x.k]||'').replace(/\D/g,'');
+    return `<div class="card"><div class="row"><span><b>${esc(x.name)}</b></span><span class="o">${F(x.due)}</span></div>
+    <label>Numéro WhatsApp avec indicatif<input id="ph${n}" data-phone="${esc(x.k)}" inputmode="tel" placeholder="226 …" value="${esc(db.phones[x.k]||'')}"></label>
+    <a class="btn" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${msg}">Rappeler sur WhatsApp</a>
+    <label>Montant remboursé<input id="am${n}" inputmode="numeric"></label>
+    <button class="p" data-a="repay" data-v="${n}">Enregistrer le remboursement</button></div>`}).join(''):'<p class="mu">Personne ne vous doit d\'argent.</p>'}`;
+},
+products(){
+  const p=db.products.find(x=>x.id===editing);
+  return `<h1>${p?'Modifier le produit':'Ajouter un produit'}</h1>
+  <label>Nom du produit<input id="name" value="${p?esc(p.name):''}"></label>
+  <label>Prix d'achat (F)<input id="buy" inputmode="numeric" value="${p?p.buy:''}"></label>
+  <label>Prix de vente (F)<input id="sellp" inputmode="numeric" value="${p?p.sell:''}"></label>
+  <button class="p" data-a="saveProduct">Enregistrer</button>
+  <h2>Mes produits</h2>
+  ${db.products.map(x=>`<div class="card"><div class="row"><span><b>${esc(x.name)}</b></span><span>${F(x.sell)}</span></div><div class="row"><span class="mu">Bénéfice : ${F(x.sell-x.buy)}</span><button data-a="edit" data-v="${x.id}">Modifier</button><button data-a="delProduct" data-v="${x.id}">Supprimer</button></div></div>`).join('')||'<div class="mu">Aucun produit.</div>'}`;
+}};
+function render(){
+  $('view').innerHTML=`<main>${views[tab]()}</main>`;
+  $('nav').innerHTML=[['home','Accueil'],['sell','Vendre'],['debts','Dettes'],['products','Produits']].map(([v,l])=>`<button data-a="go" data-v="${v}" ${v===tab?'aria-current="page"':''}>${l}</button>`).join('');
+}
+let armed=null;
+function confirmTwice(b){const k=b.dataset.a+b.dataset.v;if(armed===k){armed=null;return true}armed=k;b.textContent='Confirmer ?';return false}
+function sell(client){
+  const items=db.products.filter(p=>cart[p.id]).map(p=>({name:p.name,buy:p.buy,sell:p.sell,q:cart[p.id]}));
+  if(!items.length) return say('Ajoutez au moins un produit.');
+  db.sales.push({id:Date.now(),date:new Date().toISOString(),items,client});
+  cart={};save();tab='home';render();say('Vente enregistrée.');
+}
+const actions={
+go(v){tab=v;editing=null;render();scrollTo(0,0)},
+add(v){cart[v]=(cart[v]||0)+1;keepClient()},
+less(v){if(--cart[v]<=0)delete cart[v];keepClient()},
+pay(){sell('')},
+credit(){const n=$('client').value.trim();if(!n)return say('Écrivez le nom du client.');const known=debts().find(d=>d.k===key(n));sell(known?known.name:n)},
+repay(v){const d=debts()[v],a=num($('am'+v).value);if(!(a>0)||a>d.due)return say('Entrez un montant entre 1 et '+F(d.due)+'.');db.payments.push({date:new Date().toISOString(),client:d.name,amount:a});save();render();say('Remboursement enregistré.')},
+saveProduct(){const name=$('name').value.trim(),b=num($('buy').value||NaN),s=num($('sellp').value||NaN);
+  if(!name||!$('buy').value||!$('sellp').value||isNaN(b)||isNaN(s))return say('Remplissez le nom et les deux prix en chiffres.');
+  const p=db.products.find(x=>x.id===editing);if(p)Object.assign(p,{name,buy:b,sell:s});else db.products.push({id:String(Date.now()),name,buy:b,sell:s});
+  editing=null;save();render();say('Produit enregistré.')},
+edit(v){editing=v;render();scrollTo(0,0)},
+delProduct(v,b){if(!confirmTwice(b))return;db.products=db.products.filter(p=>p.id!==v);delete cart[v];save();render()},
+delSale(v,b){if(!confirmTwice(b))return;db.sales=db.sales.filter(s=>String(s.id)!==v);save();render();say('Vente annulée.')},
+export(){const t=JSON.stringify(db),box=$('backup');const fb=()=>{box.value=t;box.select();say('Sélectionnez le texte et copiez-le.')};
+  navigator.clipboard?navigator.clipboard.writeText(t).then(()=>say('Sauvegarde copiée.'),fb):fb()},
+import(v,b){let d;try{d=JSON.parse($('backup').value);if(!Array.isArray(d.products)||!Array.isArray(d.sales)||!Array.isArray(d.payments))throw 0}catch(e){return say('Cette sauvegarde n\'est pas valide.')}
+  if(!confirmTwice(b))return;db={...empty(),...d};cart={};save();render();say('Sauvegarde restaurée.')}
+};
+function keepClient(){const c=$('client').value;render();$('client').value=c}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;say('');actions[b.dataset.a](b.dataset.v,b)});
+document.addEventListener('input',e=>{const k=e.target.dataset.phone;if(k===undefined)return;db.phones[k]=e.target.value;save();
+  const a=e.target.closest('.card').querySelector('a');a.href=a.href.replace(/wa\.me\/\d*/,'wa.me/'+e.target.value.replace(/\D/g,''))});
+render();
+</script>
+</body>
+</html>
